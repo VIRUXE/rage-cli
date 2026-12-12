@@ -16,6 +16,7 @@ mod keys;
 mod peds;
 mod vehicles;
 mod pak;
+mod ue4;
 mod paths;
 mod plot_inputs;
 mod props;
