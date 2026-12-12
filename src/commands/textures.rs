@@ -106,7 +106,8 @@ pub struct EncodeArgs {
 
 #[derive(clap::Args)]
 pub struct BuildArgs {
-    /// DDS or image files, directories or globs; each texture is named after its file stem
+    /// DDS, image or cooked Unreal Engine 4 Texture2D (.uasset) files, directories or globs;
+    /// each texture is named after its file stem
     #[arg(required_unless_present = "remove", value_name = "INPUT")]
     pub inputs: Vec<String>,
 
@@ -454,9 +455,11 @@ fn run_encode(args: &EncodeArgs) -> Result<()> {
 }
 
 fn run_build(args: &BuildArgs) -> Result<()> {
-    let mut exts: Vec<&str> = vec!["dds"];
+    let mut exts: Vec<&str> = vec!["dds", "uasset"];
     exts.extend(IMAGE_EXTENSIONS);
     let inputs = if args.inputs.is_empty(){Vec::new()}else{collect_inputs(&args.inputs, &exts)?};
+    // Unreal's DXT1 carries no alpha; a TXD entry has to say so.
+    let mut opaque = std::collections::HashSet::new();
     let target_txd=has_extension(&args.output,&["txd"]);
     let game=match args.game.as_deref(){Some("iii")=>Some(Game::Iii),Some("vc")=>Some(Game::ViceCity),Some("sa")=>Some(Game::SanAndreas),_=>None};
     let mut source_txd=None;
@@ -503,6 +506,14 @@ fn run_build(args: &BuildArgs) -> Result<()> {
             tex
         } else if has_extension(path, IMAGE_EXTENSIONS) {
             encode_file(path, args.format, args.mips)?
+        } else if has_extension(path, &["uasset", "uexp"]) {
+            let mut tex = crate::ue_texture::read(path)?;
+            tex.name = stem_of(path);
+            tex.name_hash = rage_formats::rage_joaat(&tex.name.to_lowercase());
+            if tex.format == rage_formats::TextureFormat::DXT1 {
+                opaque.insert(tex.name.to_lowercase());
+            }
+            tex
         } else {
             bail!("{}: not a DDS or image file", path.display());
         };
@@ -523,7 +534,9 @@ fn run_build(args: &BuildArgs) -> Result<()> {
 
     let textures: Vec<YtdTexture> = entries.into_values().collect();
     let bytes = if target_txd {
-        if let Some(txd)=source_txd {txd.build()?}else{Txd::from_textures(textures.clone(),game.unwrap())?.build()?}
+        let mut txd=match source_txd {Some(txd)=>txd,None=>Txd::from_textures(textures.clone(),game.unwrap())?};
+        for t in txd.native_textures.iter_mut().filter(|t|opaque.contains(&t.name.to_lowercase())) {t.flags&=!1;}
+        txd.build()?
     }else{serialize_ytd(&textures)?};
     if let Some(parent) = args.output.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;

@@ -268,7 +268,7 @@ debug logging, `--no-update-check` to skip the daily release check.
 | `names harvest \| fetch \| info \| lookup <term>...` | the hash-to-name list: build it from the game (`--exe` required), download a public one (`--build N` says what it covers), see where it is and which game build it covers, or hash a name / name a hash |
 | `textures <archive> <file> [-o DIR] [--format png\|jpg\|webp] [--sheet] [--max-size PX] [--dds]` | export a dictionary's textures, or the textures baked into a drawable, as images (alias `ytd`); a loose `.ytd`/`.ydr`/`.ydd`/`.yft` needs no archive |
 | `textures encode <image\|dir\|glob>... [-o FILE\|DIR] [--format bc1\|bc3\|bc4\|bc5\|bc7\|rgba8] [--mips auto\|N]` | PNG/TGA/JPG/WebP/BMP to DDS with a full mip chain: BC5 for `*_n` normal maps, BC3 with alpha, BC1 otherwise |
-| `textures build <dds\|image\|dir\|glob>... -o FILE.ytd [--from FILE.ytd] [--format ...] [--mips ...]` | a texture dictionary from DDS files (stored as they are) and images (encoded); `--from` adds to or replaces entries of an existing one |
+| `textures build <dds\|image\|uasset\|dir\|glob>... -o FILE.ytd [--from FILE.ytd] [--format ...] [--mips ...]` | a texture dictionary from DDS files and cooked Unreal Engine 4 `Texture2D` assets (`.uasset` with its `.uexp`/`.ubulk`, e.g. from `pak extract`; both stored as they are, every mip) and images (encoded); `--from` adds to or replaces entries of an existing one |
 
 ### Rendering
 

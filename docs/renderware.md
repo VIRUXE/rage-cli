@@ -44,6 +44,7 @@ rage textures ./extracted/bistro.txd --sheet -o ./images
 rage textures D:/Games/gtasa/models/gta3.img bistro.txd --dds -o ./dds
 rage textures build ./images/*.png --game sa --format rgba8 -o ./new.txd
 rage textures build ./replacement.png --from ./original.txd -o ./edited.txd
+rage textures build ./de/Gameface/Content/SanAndreas/Textures/gta3/Tilables/T_des_yelrock_BC.uasset --from ./original.txd -o ./edited.txd
 rage textures build --from ./edited.txd --remove unused -o ./smaller.txd
 rage resource convert ./edited.txd --to gta5 -o ./converted
 ```
