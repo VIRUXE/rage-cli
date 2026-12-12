@@ -1925,6 +1925,7 @@ dependencies = [
  "roxmltree",
  "rpf-archive",
  "rusqlite",
+ "sha1",
  "sha2",
  "tempfile",
  "thiserror 1.0.69",
