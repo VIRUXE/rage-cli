@@ -245,6 +245,8 @@ debug logging, `--no-update-check` to skip the daily release check.
 | `verify <archive>` | integrity check |
 | `create <dir> -o FILE [--version 7] [--encryption none\|open\|ng]` | build an archive from a directory |
 | `extract-keys --exe PATH -o DIR` | write the keys to disk for `--keys` |
+| `pak list <pak> [glob]... [-d]` | entries of an Unreal Engine 4 `.pak` (version 11, unencrypted index), such as the GTA Trilogy Definitive Edition's; `-d` adds stored and unpacked sizes and the compression |
+| `pak extract <pak> <glob>... -o DIR` | write matching `.pak` entries out with their paths; stored, Zlib and Oodle entries, each checked against its SHA-1. San Andreas DE's classic data files: `rage pak extract pakchunk0-WindowsNoEditor.pak '*/OriginalData/GTASA/data/*' -o de` |
 
 ### Resources and textures
 
