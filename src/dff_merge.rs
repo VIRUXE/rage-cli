@@ -381,10 +381,10 @@ fn resolve(m: &Mat, job: &Job, report: &mut Report) -> Option<Mat> {
                 return Some(Mat { texture: grunge.then(|| "vehiclegrunge256".into()), color: [c[0], c[1], c[2], 255] });
             }
         }
-        if let Some(rest) = low.strip_prefix("vehiclelight_") {
-            if let Some((_, c)) = LIGHTS.iter().find(|(k, _)| rest.starts_with(k)) {
-                return Some(Mat { texture: tex("vehiclelights128"), color: [c[0], c[1], c[2], 255] });
-            }
+        if let Some(rest) = low.strip_prefix("vehiclelight_")
+            && let Some((_, c)) = LIGHTS.iter().find(|(k, _)| rest.starts_with(k))
+        {
+            return Some(Mat { texture: tex("vehiclelights128"), color: [c[0], c[1], c[2], 255] });
         }
         if low.starts_with("vehicleplateback") {
             return Some(Mat { texture: tex("carpback"), color: [255; 4] });
@@ -405,10 +405,10 @@ fn resolve(m: &Mat, job: &Job, report: &mut Report) -> Option<Mat> {
     if have(&name) {
         return Some(m.clone());
     }
-    if let Some(r) = job.rename.get(&low) {
-        if have(r) {
-            return Some(Mat { texture: Some(r.clone()), color: m.color });
-        }
+    if let Some(r) = job.rename.get(&low)
+        && have(r)
+    {
+        return Some(Mat { texture: Some(r.clone()), color: m.color });
     }
     let wanted = job.rename.get(&low).cloned().unwrap_or(name);
     let wanted: String = wanted.chars().take(31).collect();
@@ -760,11 +760,11 @@ pub fn merge(job: &Job) -> Result<(Vec<u8>, Report)> {
                 let mut at = f as i32;
                 let mut target = None;
                 while at >= 0 {
-                    if let Some(&i) = names.get(&src.frames[at as usize].name.to_lowercase()) {
-                        if by_frame.contains_key(&i) {
-                            target = Some(i);
-                            break;
-                        }
+                    if let Some(&i) = names.get(&src.frames[at as usize].name.to_lowercase())
+                        && by_frame.contains_key(&i)
+                    {
+                        target = Some(i);
+                        break;
                     }
                     at = src.frames[at as usize].parent;
                 }

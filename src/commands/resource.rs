@@ -917,7 +917,7 @@ impl Checks {
 
 fn run_dump(args: &DumpArgs, keys: Option<&GtaKeys>) -> Result<()> {
     let data = load_resource_bytes(&args.file, args.archive.as_deref(), keys)?;
-    if super::resource_renderware::format(&args.file).is_some() || super::resource_renderware::is_ide(&args.file) {
+    if super::resource_renderware::format(&args.file).is_some() {
         let text = super::resource_renderware::dump(&args.file, &data)? + "\n";
         match &args.output {
             Some(path) => {

@@ -141,7 +141,7 @@ pub fn run(args: &PakArgs) -> Result<()> {
                 .filter_map(|p| {
                     let low = p.to_lowercase();
                     let at = low.find("/content/")?;
-                    Some((low[at + 9..].trim_end_matches(".uasset").to_string(), p)).filter(|_| low.ends_with(".uasset"))
+                    low.ends_with(".uasset").then(|| (low[at + 9..].trim_end_matches(".uasset").to_string(), p))
                 })
                 .collect();
             let load = |game: &str| -> Option<(Vec<u8>, Vec<u8>)> {

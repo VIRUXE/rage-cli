@@ -1107,10 +1107,10 @@ pub fn mesh_to_dff(uasset: &[u8], uexp: &[u8], load: Loader) -> Result<Option<Ve
         let mut sockets = Vec::new();
         if p.class_of(e) == Some("SkeletalMesh") {
             let props = p.props(&mut Rd::new(p.data(e)?))?;
-            if let Some(Val::Obj(i)) = find(&props, "Skeleton") {
-                if let Some((a, x)) = p.import_package(*i).and_then(load) {
-                    sockets = skeleton_sockets(&Package::parse(&a, &x)?).context("reading the skeleton's sockets")?;
-                }
+            if let Some(Val::Obj(i)) = find(&props, "Skeleton")
+                && let Some((a, x)) = p.import_package(*i).and_then(load)
+            {
+                sockets = skeleton_sockets(&Package::parse(&a, &x)?).context("reading the skeleton's sockets")?;
             }
         }
         if let Some(model) = convert_export(&p, e, &resolve, &sockets).with_context(|| format!("converting {}", e.name))? {
@@ -1154,10 +1154,10 @@ pub fn package_json(uasset: &[u8], uexp: &[u8]) -> Result<json::JsonValue> {
         let props = r.as_mut().map_err(|e| anyhow::anyhow!("{e}")).and_then(|r| p.props(r)).map(|v| props_json(&v, &p)).unwrap_or(json::JsonValue::Null);
         let mut entry = json::object! { class: p.class_of(e), name: e.name.clone(), properties: props };
         // A skeletal mesh's material slots are native data after its properties.
-        if p.class_of(e) == Some("SkeletalMesh") {
-            if let Ok(slots) = r.map_err(|e| anyhow::anyhow!("{e}")).and_then(|mut r| skeletal_materials(&p, &mut r)) {
-                entry["materials"] = slots.iter().map(|(m, slot)| json::object! { slot: slot.as_str(), material: p.object(*m) }).collect::<Vec<_>>().into();
-            }
+        if p.class_of(e) == Some("SkeletalMesh")
+            && let Ok(slots) = r.map_err(|e| anyhow::anyhow!("{e}")).and_then(|mut r| skeletal_materials(&p, &mut r))
+        {
+            entry["materials"] = slots.iter().map(|(m, slot)| json::object! { slot: slot.as_str(), material: p.object(*m) }).collect::<Vec<_>>().into();
         }
         exports.push(entry);
     }
