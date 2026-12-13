@@ -85,6 +85,9 @@ pub struct Import {
 pub struct Export {
     pub class: i32,
     pub name: String,
+    /// The object this export sits in (an export index, 1-based; 0 for the package itself), so the
+    /// components of a level's actors, which share names such as `Mesh`, can be told apart.
+    pub outer: i32,
     offset: i64,
     size: i64,
 }
@@ -133,12 +136,13 @@ impl<'a> Package<'a> {
         r.at = export_offset;
         for _ in 0..export_count {
             let class = r.i32()?;
-            r.take(12)?; // super, template, outer
+            r.take(8)?; // super, template
+            let outer = r.i32()?;
             let name = p.name(&mut r)?;
             r.u32()?;
             let (size, offset) = (r.i64()?, r.i64()?);
             r.take(12 + 16 + 4 + 8 + 20)?;
-            p.exports.push(Export { class, name, offset, size });
+            p.exports.push(Export { class, name, outer, offset, size });
         }
         Ok(p)
     }
@@ -1144,15 +1148,18 @@ fn props_json(props: &[(String, Val)], p: &Package) -> json::JsonValue {
     o
 }
 
-/// The tagged properties of every export of a package as JSON (`{"exports": [{class, name, properties}]}`);
-/// property types this reader does not decode are null.
+/// The tagged properties of every export of a package (`.uasset`, or a level's `.umap`) as JSON
+/// (`{"exports": [{index, outer, class, name, properties}]}`; `index` is the export's 1-based index and
+/// `outer` the index of the export it sits in, 0 for the package); property types this reader does not
+/// decode are null.
 pub fn package_json(uasset: &[u8], uexp: &[u8]) -> Result<json::JsonValue> {
     let p = Package::parse(uasset, uexp)?;
     let mut exports = Vec::new();
-    for e in &p.exports {
+    for (i, e) in p.exports.iter().enumerate() {
         let mut r = p.data(e).map(Rd::new);
         let props = r.as_mut().map_err(|e| anyhow::anyhow!("{e}")).and_then(|r| p.props(r)).map(|v| props_json(&v, &p)).unwrap_or(json::JsonValue::Null);
-        let mut entry = json::object! { class: p.class_of(e), name: e.name.clone(), properties: props };
+        let outer = if e.outer > 0 { e.outer } else { 0 };
+        let mut entry = json::object! { index: i + 1, outer: outer, class: p.class_of(e), name: e.name.clone(), properties: props };
         // A skeletal mesh's material slots are native data after its properties.
         if p.class_of(e) == Some("SkeletalMesh")
             && let Ok(slots) = r.map_err(|e| anyhow::anyhow!("{e}")).and_then(|mut r| skeletal_materials(&p, &mut r))
@@ -1396,6 +1403,34 @@ mod tests {
         let json = package_json(&h, &x).unwrap();
         assert_eq!(json["exports"][0]["properties"]["BoneName"], "Head");
         assert_eq!(json["exports"][0]["properties"]["RelativeLocation"][1], 20.0);
+    }
+
+    #[test]
+    fn level_components_name_their_actor() {
+        let mut b = Builder { names: vec!["None".into()] };
+        let mut actor = Vec::new();
+        actor.extend(b.name("RootComponent"));
+        actor.extend(b.name("ObjectProperty"));
+        actor.extend(4u32.to_le_bytes());
+        actor.extend(0u32.to_le_bytes());
+        actor.push(0);
+        actor.extend(2i32.to_le_bytes());
+        actor.extend(b.name("None"));
+        let mut mesh = Vec::new();
+        vector_prop(&mut b, &mut mesh, "RelativeLocation", "Vector", [100., -250., 30.]);
+        vector_prop(&mut b, &mut mesh, "RelativeRotation", "Rotator", [0., 45., 0.]);
+        mesh.extend(b.name("None"));
+        let (mut h, x) = b.package(&[("Class", "BP_tree_C", 0), ("Class", "StaticMeshComponent", 0)], &[(-1, "BP_tree_C_1", actor), (-2, "Mesh", mesh)]);
+        // The second export (the component) sits in the first (the actor): its outer field.
+        let export_at = u32::from_le_bytes(h[61..65].try_into().unwrap()) as usize;
+        h[export_at + 104 + 12..export_at + 104 + 16].copy_from_slice(&1i32.to_le_bytes());
+        let json = package_json(&h, &x).unwrap();
+        let (a, m) = (&json["exports"][0], &json["exports"][1]);
+        assert_eq!((a["index"].as_i32(), a["outer"].as_i32()), (Some(1), Some(0)));
+        assert_eq!(a["properties"]["RootComponent"], "Mesh");
+        assert_eq!((m["index"].as_i32(), m["outer"].as_i32(), m["class"].as_str()), (Some(2), Some(1), Some("StaticMeshComponent")));
+        assert_eq!(m["properties"]["RelativeLocation"][1], -250.0);
+        assert_eq!(m["properties"]["RelativeRotation"][1], 45.0);
     }
 
     #[test]

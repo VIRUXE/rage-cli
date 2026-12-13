@@ -30,8 +30,9 @@ pub enum PakCommand {
         #[arg(short, long, value_name = "DIR")]
         output: PathBuf,
     },
-    /// Write the tagged properties of the packages matching glob patterns as JSON
-    /// (`<entry path>.json`: every export's class, name and the properties this reader decodes)
+    /// Write the tagged properties of the packages (`.uasset`, and levels' `.umap`) matching glob
+    /// patterns as JSON (`<entry path>.json`: every export's index, outer export, class, name and the
+    /// properties this reader decodes)
     Props {
         pak: PathBuf,
         #[arg(required = true)]
@@ -66,9 +67,14 @@ fn safe_join(root: &Path, path: &str) -> Result<PathBuf> {
     Ok(root.join(rel))
 }
 
-/// A package's `.uasset` and its `.uexp`.
+/// A package path without its `.uasset` or `.umap` extension.
+fn package_stem(path: &str) -> &str {
+    path.strip_suffix(".uasset").or_else(|| path.strip_suffix(".umap")).unwrap_or(path)
+}
+
+/// A package's `.uasset` (or a level's `.umap`) and its `.uexp`.
 fn read_package(pak: &Pak, path: &str) -> Result<(Vec<u8>, Vec<u8>)> {
-    Ok((pak.read(path)?, pak.read(&format!("{}.uexp", path.trim_end_matches(".uasset")))?))
+    Ok((pak.read(path)?, pak.read(&format!("{}.uexp", package_stem(path)))?))
 }
 
 pub fn run(args: &PakArgs) -> Result<()> {
@@ -110,13 +116,13 @@ pub fn run(args: &PakArgs) -> Result<()> {
             use rayon::prelude::*;
             let pak = Pak::open(pak)?;
             let patterns = matcher(patterns)?;
-            let assets: Vec<&String> = pak.entries.keys().filter(|p| p.ends_with(".uasset") && matches(&patterns, p)).collect();
-            ensure!(!assets.is_empty(), "no .uasset entry matched");
+            let assets: Vec<&String> = pak.entries.keys().filter(|p| (p.ends_with(".uasset") || p.ends_with(".umap")) && matches(&patterns, p)).collect();
+            ensure!(!assets.is_empty(), "no .uasset or .umap entry matched");
             let failed: Vec<String> = assets.par_iter().filter_map(|path| {
                 let write = || -> Result<()> {
                     let (uasset, uexp) = read_package(&pak, path)?;
                     let json = crate::ue4::package_json(&uasset, &uexp)?;
-                    let dest = safe_join(output, &format!("{}.json", path.trim_end_matches(".uasset")))?;
+                    let dest = safe_join(output, &format!("{}.json", package_stem(path)))?;
                     if let Some(parent) = dest.parent() {
                         fs::create_dir_all(parent)?;
                     }
