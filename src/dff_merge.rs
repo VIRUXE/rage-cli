@@ -794,20 +794,50 @@ pub fn merge(job: &Job) -> Result<(Vec<u8>, Report)> {
             // One piece onto the main atomic.
             let main: Vec<usize> = base.atomics.iter().enumerate().filter(|(_, a)| !special_atomic(&base.frames[a.frame].name)).map(|(i, _)| i).collect();
             ensure!(!main.is_empty(), "base has no main atomic");
-            let ai = if main.len() == 1 { main[0] } else {
-                let named: Vec<usize> = main.iter().copied().filter(|&i| base.frames[base.atomics[i].frame].name.eq_ignore_ascii_case(&base.frames[0].name)).collect();
-                ensure!(named.len() == 1, "base has {} main atomics and the mesh is one piece", main.len());
-                named[0]
-            };
-            let frame = base.atomics[ai].frame;
-            let inv = world(&base, frame).inverse();
             let mut all = Mesh::default();
             for (_, m) in &whole {
                 let mut m = m.clone();
                 m.skin.clear();
-                all.append(&m.transform(&inv));
+                all.append(&m);
             }
-            groups.insert(frame, all);
+            let named: Vec<usize> = main.iter().copied().filter(|&i| base.frames[base.atomics[i].frame].name.eq_ignore_ascii_case(&base.frames[0].name)).collect();
+            if main.len() == 1 || named.len() == 1 {
+                let frame = base.atomics[if main.len() == 1 { main[0] } else { named[0] }].frame;
+                groups.insert(frame, all.transform(&world(&base, frame).inverse()));
+            } else {
+                // Several pieces in the base (e.g. the moving parts of an animated object): every triangle goes to
+                // the piece whose geometry is nearest, so each part keeps its own frame (and animation).
+                let (mut pts, mut owner) = (Vec::new(), Vec::new());
+                for &ai in &main {
+                    let a = &base.atomics[ai];
+                    let w = world(&base, a.frame);
+                    for p in Mesh::from_geometry(&base.geometries[a.geometry]).pos {
+                        pts.push(w.point(p));
+                        owner.push(ai);
+                    }
+                }
+                ensure!(!pts.is_empty(), "base has {} main atomics and no geometry", main.len());
+                let centroids: Vec<[f64; 3]> = all.tris.iter().map(|t| {
+                    let [a, b, c] = t.map(|i| all.pos[i as usize]);
+                    [0, 1, 2].map(|k| (a[k] + b[k] + c[k]) / 3.)
+                }).collect();
+                let near = nearest(&pts, &centroids);
+                for &ai in &main {
+                    let mut piece = all.clone();
+                    let keep: Vec<bool> = near.iter().map(|&n| owner[n] == ai).collect();
+                    let (tris, tri_mat): (Vec<_>, Vec<_>) = piece.tris.iter().zip(&piece.tri_mat).zip(&keep).filter(|(_, k)| **k).map(|((t, m), _)| (*t, *m)).unzip();
+                    piece.tris = tris;
+                    piece.tri_mat = tri_mat;
+                    piece.prune(&[]);
+                    if piece.tris.is_empty() {
+                        report.notes.push(format!("{} keeps its own geometry: no part of the mesh is nearest to it", base.frames[base.atomics[ai].frame].name));
+                        continue;
+                    }
+                    let frame = base.atomics[ai].frame;
+                    groups.insert(frame, piece.transform(&world(&base, frame).inverse()));
+                }
+                report.notes.push(format!("one-piece mesh split over {} base pieces by proximity", main.len()));
+            }
         }
         for (data, frame, mirror) in &job.parts {
             let Some(&f) = names.get(&frame.to_lowercase()) else { continue };
