@@ -1,5 +1,5 @@
 // `rage pak`: list and extract Unreal Engine 4 `.pak` archives (version 11),
-// such as the GTA Trilogy Definitive Edition's, and convert their meshes to DFF.
+// such as the GTA Trilogy Definitive Edition's, dump package properties and convert meshes to DFF.
 
 use anyhow::{ensure, Context, Result};
 use std::{fs, path::{Component, Path, PathBuf}};
@@ -30,8 +30,18 @@ pub enum PakCommand {
         #[arg(short, long, value_name = "DIR")]
         output: PathBuf,
     },
+    /// Write the tagged properties of the packages matching glob patterns as JSON
+    /// (`<entry path>.json`: every export's class, name and the properties this reader decodes)
+    Props {
+        pak: PathBuf,
+        #[arg(required = true)]
+        patterns: Vec<String>,
+        #[arg(short, long, value_name = "DIR")]
+        output: PathBuf,
+    },
     /// Convert StaticMesh/SkeletalMesh packages matching glob patterns to GTA San Andreas DFFs
-    /// (most detailed LOD present), written as `<entry path>.dff` in the folder
+    /// (most detailed LOD present; a skeletal mesh's skeleton sockets become frames), written as
+    /// `<entry path>.dff` in the folder
     Dff {
         pak: PathBuf,
         #[arg(required = true)]
@@ -54,6 +64,11 @@ fn safe_join(root: &Path, path: &str) -> Result<PathBuf> {
     let rel = Path::new(path);
     ensure!(rel.components().all(|c| matches!(c, Component::Normal(_))), "refusing unsafe entry path {path:?}");
     Ok(root.join(rel))
+}
+
+/// A package's `.uasset` and its `.uexp`.
+fn read_package(pak: &Pak, path: &str) -> Result<(Vec<u8>, Vec<u8>)> {
+    Ok((pak.read(path)?, pak.read(&format!("{}.uexp", path.trim_end_matches(".uasset")))?))
 }
 
 pub fn run(args: &PakArgs) -> Result<()> {
@@ -91,17 +106,52 @@ pub fn run(args: &PakArgs) -> Result<()> {
             eprintln!("extracted {n} entries to {}", output.display());
             Ok(())
         }
+        PakCommand::Props { pak, patterns, output } => {
+            use rayon::prelude::*;
+            let pak = Pak::open(pak)?;
+            let patterns = matcher(patterns)?;
+            let assets: Vec<&String> = pak.entries.keys().filter(|p| p.ends_with(".uasset") && matches(&patterns, p)).collect();
+            ensure!(!assets.is_empty(), "no .uasset entry matched");
+            let failed: Vec<String> = assets.par_iter().filter_map(|path| {
+                let write = || -> Result<()> {
+                    let (uasset, uexp) = read_package(&pak, path)?;
+                    let json = crate::ue4::package_json(&uasset, &uexp)?;
+                    let dest = safe_join(output, &format!("{}.json", path.trim_end_matches(".uasset")))?;
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::write(&dest, json.pretty(1)).with_context(|| format!("writing {}", dest.display()))
+                };
+                write().err().map(|e| format!("{path}: {e:#}"))
+            }).collect();
+            for f in &failed {
+                eprintln!("failed: {f}");
+            }
+            eprintln!("wrote {} package(s) to {} ({} failed)", assets.len() - failed.len(), output.display(), failed.len());
+            Ok(())
+        }
         PakCommand::Dff { pak, patterns, output } => {
             use rayon::prelude::*;
             let pak = Pak::open(pak)?;
             let patterns = matcher(patterns)?;
             let assets: Vec<&String> = pak.entries.keys().filter(|p| p.ends_with(".uasset") && matches(&patterns, p)).collect();
             ensure!(!assets.is_empty(), "no .uasset entry matched");
+            // Other packages by their `/Game/...` path: the entry under a `Content/` folder with that path.
+            let by_game_path: std::collections::HashMap<String, &String> = pak.entries.keys()
+                .filter_map(|p| {
+                    let low = p.to_lowercase();
+                    let at = low.find("/content/")?;
+                    Some((low[at + 9..].trim_end_matches(".uasset").to_string(), p)).filter(|_| low.ends_with(".uasset"))
+                })
+                .collect();
+            let load = |game: &str| -> Option<(Vec<u8>, Vec<u8>)> {
+                let key = game.trim_start_matches('/').split_once('/')?.1.to_lowercase();
+                read_package(&pak, by_game_path.get(&key)?).ok()
+            };
             let results: Vec<(String, Result<bool>)> = assets.par_iter().map(|path| {
                 let convert = || -> Result<bool> {
-                    let uasset = pak.read(path)?;
-                    let uexp = pak.read(&format!("{}.uexp", path.trim_end_matches(".uasset")))?;
-                    let Some(dff) = crate::ue4::mesh_to_dff(&uasset, &uexp)? else { return Ok(false) };
+                    let (uasset, uexp) = read_package(&pak, path)?;
+                    let Some(dff) = crate::ue4::mesh_to_dff(&uasset, &uexp, &load)? else { return Ok(false) };
                     let dest = safe_join(output, &format!("{}.dff", path.trim_end_matches(".uasset")))?;
                     if let Some(parent) = dest.parent() {
                         fs::create_dir_all(parent)?;

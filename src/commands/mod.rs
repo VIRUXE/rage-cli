@@ -11,6 +11,7 @@ pub mod resource;
 pub mod resource_drawable;
 pub mod resource_convert;
 pub mod resource_export;
+pub mod resource_merge;
 pub mod update;
 pub mod index_cmd;
 pub mod navmesh;

@@ -79,6 +79,8 @@ impl<'a> Rd<'a> {
 
 pub struct Import {
     pub name: String,
+    /// The import this one sits in (a package, for top-level objects); 0 for none.
+    pub outer: i32,
 }
 pub struct Export {
     pub class: i32,
@@ -123,9 +125,10 @@ impl<'a> Package<'a> {
         let mut p = Package { names, imports: Vec::new(), exports: Vec::new(), header, uexp };
         r.at = import_offset;
         for _ in 0..import_count {
-            r.take(20)?; // class package, class, outer
+            r.take(16)?; // class package, class
+            let outer = r.i32()?;
             let name = p.name(&mut r)?;
-            p.imports.push(Import { name });
+            p.imports.push(Import { name, outer });
         }
         r.at = export_offset;
         for _ in 0..export_count {
@@ -155,6 +158,19 @@ impl<'a> Package<'a> {
         }
     }
 
+    /// The package an import lives in (`/Game/...`), following its outers.
+    pub fn import_package(&self, index: i32) -> Option<&str> {
+        let mut i = index;
+        for _ in 0..64 {
+            let imp = self.imports.get(usize::try_from(-i - 1).ok()?)?;
+            if imp.outer == 0 {
+                return Some(&imp.name);
+            }
+            i = imp.outer;
+        }
+        None
+    }
+
     pub fn class_of(&self, e: &Export) -> Option<&str> {
         self.object(e.class)
     }
@@ -170,6 +186,9 @@ impl<'a> Package<'a> {
 enum Val {
     Obj(i32),
     Bool(bool),
+    Int(i32),
+    Float(f32),
+    Name(String),
     Vec3([f32; 3]),
     Props(Vec<(String, Val)>),
     List(Vec<Val>),
@@ -221,6 +240,9 @@ impl Package<'_> {
             let val = match kind.as_str() {
                 "ObjectProperty" => Val::Obj(r.i32()?),
                 "BoolProperty" => Val::Bool(flag),
+                "IntProperty" => Val::Int(r.i32()?),
+                "FloatProperty" => Val::Float(r.f32()?),
+                "NameProperty" => Val::Name(self.name(r)?),
                 "StructProperty" if structure == "Vector" || structure == "Rotator" => Val::Vec3([r.f32()?, r.f32()?, r.f32()?]),
                 "StructProperty" if !NATIVE_STRUCTS.contains(&structure.as_str()) => {
                     self.props(r).map(Val::Props).unwrap_or(Val::Other)
@@ -473,18 +495,7 @@ fn skeletal_mesh(p: &Package, e: &Export) -> Result<SkeletalMesh> {
     let mut r = Rd::new(p.data(e)?);
     let props = p.props(&mut r)?;
     let colors = matches!(find(&props, "bHasVertexColors"), Some(Val::Bool(true)));
-    r.i32()?;
-    ensure!(r.take(2)?[0] & 1 != 0, "skeletal mesh with editor data is not supported");
-    r.take(28)?; // imported bounds
-    let mut materials = Vec::new();
-    for _ in 0..r.count()? {
-        materials.push(r.i32()?);
-        p.name(&mut r)?;
-        if r.i32()? != 0 {
-            p.name(&mut r)?;
-        }
-        r.take(24)?; // UV channel data
-    }
+    let materials = skeletal_materials(p, &mut r)?.into_iter().map(|(m, _)| m).collect();
     let mut bones = Vec::new();
     for _ in 0..r.count()? {
         let name = p.name(&mut r)?;
@@ -586,11 +597,27 @@ fn skeletal_mesh(p: &Package, e: &Export) -> Result<SkeletalMesh> {
 
 /// Rigid transform (rotation columns + translation) in SA space.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Xf {
-    m: [[f64; 3]; 3],
-    t: [f64; 3],
+pub(crate) struct Xf {
+    pub(crate) m: [[f64; 3]; 3],
+    pub(crate) t: [f64; 3],
 }
 impl Xf {
+    /// From a RenderWare frame matrix as rage-formats keeps it (right, up, at, position rows).
+    pub(crate) fn from_mat4(x: &Mat4) -> Xf {
+        let f = &x.0;
+        let mut m = [[0.; 3]; 3];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = f[4 * j + i] as f64;
+            }
+        }
+        Xf { m, t: [f[12] as f64, f[13] as f64, f[14] as f64] }
+    }
+    pub(crate) fn det(&self) -> f64 {
+        let a = &self.m;
+        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+            + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    }
     const IDENTITY: Xf = Xf { m: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]], t: [0.; 3] };
     /// Unreal (quaternion x y z w, translation cm, scale), mirrored into SA space.
     fn from_ue(q: [f32; 4], t: [f32; 3], s: [f32; 3]) -> Xf {
@@ -611,7 +638,7 @@ impl Xf {
         }
         Xf { m, t: [t[0] as f64 / 100., -t[1] as f64 / 100., t[2] as f64 / 100.] }
     }
-    fn mul(&self, o: &Xf) -> Xf {
+    pub(crate) fn mul(&self, o: &Xf) -> Xf {
         let mut m = [[0.; 3]; 3];
         for i in 0..3 {
             for j in 0..3 {
@@ -620,7 +647,7 @@ impl Xf {
         }
         Xf { m, t: self.point(o.t) }
     }
-    fn point(&self, p: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn point(&self, p: [f64; 3]) -> [f64; 3] {
         let mut out = self.t;
         for i in 0..3 {
             for k in 0..3 {
@@ -629,7 +656,7 @@ impl Xf {
         }
         out
     }
-    fn dir(&self, p: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn dir(&self, p: [f64; 3]) -> [f64; 3] {
         let mut out = [0.; 3];
         for i in 0..3 {
             for k in 0..3 {
@@ -638,7 +665,7 @@ impl Xf {
         }
         out
     }
-    fn inverse(&self) -> Xf {
+    pub(crate) fn inverse(&self) -> Xf {
         let a = &self.m;
         let det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
             + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
@@ -910,20 +937,55 @@ fn triangles(lod: &Lod) -> Result<Vec<(usize, [u32; 3])>> {
 
 const VERTEX_LIMIT: usize = 65535;
 
+/// A skeletal mesh's material slots (material object, slot name), read after its tagged properties.
+fn skeletal_materials(p: &Package, r: &mut Rd) -> Result<Vec<(i32, String)>> {
+    r.i32()?;
+    ensure!(r.take(2)?[0] & 1 != 0, "skeletal mesh with editor data is not supported");
+    r.take(28)?; // imported bounds
+    let mut materials = Vec::new();
+    for _ in 0..r.count()? {
+        let m = r.i32()?;
+        let slot = p.name(r)?;
+        if r.i32()? != 0 {
+            p.name(r)?;
+        }
+        r.take(24)?; // UV channel data
+        materials.push((m, slot));
+    }
+    Ok(materials)
+}
+
+/// A socket's transform: Unreal location (cm), rotator (pitch, yaw, roll in degrees, applied roll, pitch,
+/// yaw) and scale, in SA space.
+fn socket_xf(location: [f32; 3], rotation: [f32; 3], scale: [f32; 3]) -> Xf {
+    let [pitch, yaw, roll] = rotation.map(|d| (d as f64).to_radians() / 2.);
+    let (cr, sr, cp, sp, cy, sy) = (roll.cos(), roll.sin(), pitch.cos(), pitch.sin(), yaw.cos(), yaw.sin());
+    let q = [cr * sp * sy - sr * cp * cy, -cr * sp * cy - sr * cp * sy, cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy];
+    Xf::from_ue(q.map(|v| v as f32), location, scale)
+}
+
+/// The sockets of a Skeleton package: (socket name, bone name, transform relative to the bone).
+fn skeleton_sockets(p: &Package) -> Result<Vec<(String, String, Xf)>> {
+    let mut out = Vec::new();
+    for e in p.exports.iter().filter(|e| p.class_of(e) == Some("SkeletalMeshSocket")) {
+        let props = p.props(&mut Rd::new(p.data(e)?))?;
+        let name = |n| match find(&props, n) { Some(Val::Name(s)) => s.clone(), _ => String::new() };
+        let v = |n, d| match find(&props, n) { Some(Val::Vec3(v)) => *v, _ => d };
+        let xf = socket_xf(v("RelativeLocation", [0.; 3]), v("RelativeRotation", [0.; 3]), v("RelativeScale", [1.; 3]));
+        out.push((name("SocketName"), name("BoneName"), xf));
+    }
+    Ok(out)
+}
+
 /// Converts a mesh export to a clump. `resolve` maps a material object index to its material.
-fn convert_export(p: &Package, e: &Export, resolve: &dyn Fn(i32) -> Material) -> Result<Option<Model>> {
+fn convert_export(p: &Package, e: &Export, resolve: &dyn Fn(i32) -> Material, sockets: &[(String, String, Xf)]) -> Result<Option<Model>> {
     match p.class_of(e) {
         Some("StaticMesh") => {
             let mesh = static_mesh(p, e)?;
             let materials: Vec<Material> = mesh.materials.iter().map(|&i| resolve(i)).collect();
             let mut frames = vec![Frame { name: e.name.clone(), parent: -1, xf: Xf::IDENTITY, hanim: None }];
             for s in &mesh.sockets {
-                // Rotator: pitch (Y), yaw (Z), roll (X) in degrees, applied roll, pitch, yaw.
-                let [pitch, yaw, roll] = s.rotation.map(|d| (d as f64).to_radians() / 2.);
-                let (cr, sr, cp, sp, cy, sy) = (roll.cos(), roll.sin(), pitch.cos(), pitch.sin(), yaw.cos(), yaw.sin());
-                let q = [cr * sp * sy - sr * cp * cy, -cr * sp * cy - sr * cp * sy, cr * cp * sy - sr * sp * cy, cr * cp * cy + sr * sp * sy];
-                let xf = Xf::from_ue(q.map(|v| v as f32), s.location, [1.; 3]);
-                frames.push(Frame { name: s.name.clone(), parent: 0, xf, hanim: None });
+                frames.push(Frame { name: s.name.clone(), parent: 0, xf: socket_xf(s.location, s.rotation, [1.; 3]), hanim: None });
             }
             let tris = triangles(&mesh.lod)?;
             let geometries = build_geometries(&mesh.lod, &tris, &materials, &|v, _| v, None, VERTEX_LIMIT)?;
@@ -944,6 +1006,7 @@ fn convert_export(p: &Package, e: &Export, resolve: &dyn Fn(i32) -> Material) ->
             for b in &mesh.bones {
                 frames.push(Frame { name: b.name.clone(), parent: b.parent + 1, xf: b.local, hanim: None });
             }
+            let bone_count = frames.len();
             let tris = triangles(lod)?;
             let mut geometries = Vec::new();
             let mut atomics = Vec::new();
@@ -1010,6 +1073,13 @@ fn convert_export(p: &Package, e: &Export, resolve: &dyn Fn(i32) -> Material) ->
                     geometries.push(g);
                 }
             }
+            // The skeleton's sockets as frames on their bones (after the bones, so HAnim order is unchanged).
+            for (name, bone, xf) in sockets {
+                if let Some(b) = mesh.bones.iter().position(|x| x.name.eq_ignore_ascii_case(bone)) {
+                    frames.push(Frame { name: name.clone(), parent: b as i32 + 1, xf: *xf, hanim: None });
+                }
+            }
+            debug_assert!(frames.len() >= bone_count);
             Ok(Some(Model { frames, geometries, atomics }))
         }
         _ => Ok(None),
@@ -1023,16 +1093,73 @@ impl std::ops::Mul for Xf {
     }
 }
 
-/// Converts the mesh in a package to a DFF; `None` when the package holds no mesh.
-pub fn mesh_to_dff(uasset: &[u8], uexp: &[u8]) -> Result<Option<Vec<u8>>> {
+/// Loads another package by its path (`/Game/...`) as (`.uasset`, `.uexp`).
+pub type Loader<'l> = &'l dyn Fn(&str) -> Option<(Vec<u8>, Vec<u8>)>;
+
+/// Converts the mesh in a package to a DFF; `None` when the package holds no mesh. A skeletal mesh's
+/// Skeleton package, when `load` finds it, adds its sockets as frames.
+pub fn mesh_to_dff(uasset: &[u8], uexp: &[u8], load: Loader) -> Result<Option<Vec<u8>>> {
     let p = Package::parse(uasset, uexp)?;
     let resolve = |index: i32| material_from(p.object(index).unwrap_or(""));
     for e in &p.exports {
-        if let Some(model) = convert_export(&p, e, &resolve).with_context(|| format!("converting {}", e.name))? {
+        let mut sockets = Vec::new();
+        if p.class_of(e) == Some("SkeletalMesh") {
+            let props = p.props(&mut Rd::new(p.data(e)?))?;
+            if let Some(Val::Obj(i)) = find(&props, "Skeleton") {
+                if let Some((a, x)) = p.import_package(*i).and_then(load) {
+                    sockets = skeleton_sockets(&Package::parse(&a, &x)?).context("reading the skeleton's sockets")?;
+                }
+            }
+        }
+        if let Some(model) = convert_export(&p, e, &resolve, &sockets).with_context(|| format!("converting {}", e.name))? {
             return model.dff().map(Some);
         }
     }
     Ok(None)
+}
+
+impl Val {
+    fn json(&self, p: &Package) -> json::JsonValue {
+        match self {
+            Val::Obj(i) => p.object(*i).map_or(json::JsonValue::Null, Into::into),
+            Val::Bool(b) => (*b).into(),
+            Val::Int(i) => (*i).into(),
+            Val::Float(f) => (*f).into(),
+            Val::Name(s) => s.clone().into(),
+            Val::Vec3(v) => json::JsonValue::Array(v.iter().map(|x| (*x).into()).collect()),
+            Val::Props(props) => props_json(props, p),
+            Val::List(items) => json::JsonValue::Array(items.iter().map(|v| v.json(p)).collect()),
+            Val::Other => json::JsonValue::Null,
+        }
+    }
+}
+
+fn props_json(props: &[(String, Val)], p: &Package) -> json::JsonValue {
+    let mut o = json::JsonValue::new_object();
+    for (k, v) in props {
+        o[k.as_str()] = v.json(p);
+    }
+    o
+}
+
+/// The tagged properties of every export of a package as JSON (`{"exports": [{class, name, properties}]}`);
+/// property types this reader does not decode are null.
+pub fn package_json(uasset: &[u8], uexp: &[u8]) -> Result<json::JsonValue> {
+    let p = Package::parse(uasset, uexp)?;
+    let mut exports = Vec::new();
+    for e in &p.exports {
+        let mut r = p.data(e).map(Rd::new);
+        let props = r.as_mut().map_err(|e| anyhow::anyhow!("{e}")).and_then(|r| p.props(r)).map(|v| props_json(&v, &p)).unwrap_or(json::JsonValue::Null);
+        let mut entry = json::object! { class: p.class_of(e), name: e.name.clone(), properties: props };
+        // A skeletal mesh's material slots are native data after its properties.
+        if p.class_of(e) == Some("SkeletalMesh") {
+            if let Ok(slots) = r.map_err(|e| anyhow::anyhow!("{e}")).and_then(|mut r| skeletal_materials(&p, &mut r)) {
+                entry["materials"] = slots.iter().map(|(m, slot)| json::object! { slot: slot.as_str(), material: p.object(*m) }).collect::<Vec<_>>().into();
+            }
+        }
+        exports.push(entry);
+    }
+    Ok(json::object! { exports: exports })
 }
 
 #[cfg(test)]
@@ -1198,7 +1325,7 @@ mod tests {
         let mut b = Builder { names: vec!["None".into()] };
         let data = triangle_mesh(&mut b, 0);
         let (h, x) = b.package(&[("MaterialInstanceConstant", "MI_crate_FF0000FF", -2), ("Package", "/Game/Props/MI_crate_FF0000FF", 0), ("Class", "StaticMesh", 0)], &[(-3, "SM_crate", data)]);
-        let dff = mesh_to_dff(&h, &x).unwrap().unwrap();
+        let dff = mesh_to_dff(&h, &x, &|_| None).unwrap().unwrap();
         let dff = Dff::parse(&dff).unwrap();
         assert_eq!(dff.frames[0].name, "SM_crate");
         let g = &dff.geometries[0];
@@ -1220,8 +1347,53 @@ mod tests {
         let mut b = Builder { names: vec!["None".into()] };
         let data = triangle_mesh(&mut b, 2);
         let (h, x) = b.package(&[("MaterialInstanceConstant", "MI_crate", -2), ("Package", "/Game/Props/MI_crate", 0), ("Class", "StaticMesh", 0)], &[(-3, "SM_crate", data)]);
-        let dff = Dff::parse(&mesh_to_dff(&h, &x).unwrap().unwrap()).unwrap();
+        let dff = Dff::parse(&mesh_to_dff(&h, &x, &|_| None).unwrap().unwrap()).unwrap();
         assert_eq!(dff.geometries[0].vertex_count(), 3);
+    }
+
+    fn name_prop(b: &mut Builder, out: &mut Vec<u8>, name: &str, value: &str) {
+        out.extend(b.name(name));
+        out.extend(b.name("NameProperty"));
+        out.extend(8u32.to_le_bytes());
+        out.extend(0u32.to_le_bytes());
+        out.push(0);
+        out.extend(b.name(value));
+    }
+
+    fn vector_prop(b: &mut Builder, out: &mut Vec<u8>, name: &str, kind: &str, v: [f32; 3]) {
+        out.extend(b.name(name));
+        out.extend(b.name("StructProperty"));
+        out.extend(12u32.to_le_bytes());
+        out.extend(0u32.to_le_bytes());
+        out.extend(b.name(kind));
+        out.extend([0; 16]);
+        out.push(0);
+        for x in v {
+            out.extend(x.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn skeleton_sockets_sit_on_their_bones() {
+        let mut b = Builder { names: vec!["None".into()] };
+        let mut d = Vec::new();
+        name_prop(&mut b, &mut d, "SocketName", "SM_hat");
+        name_prop(&mut b, &mut d, "BoneName", "Head");
+        vector_prop(&mut b, &mut d, "RelativeLocation", "Vector", [10., 20., 0.]);
+        vector_prop(&mut b, &mut d, "RelativeRotation", "Rotator", [0., 90., 0.]);
+        d.extend(b.name("None"));
+        let (h, x) = b.package(&[("Class", "SkeletalMeshSocket", 0)], &[(-1, "SkeletalMeshSocket_0", d)]);
+        let p = Package::parse(&h, &x).unwrap();
+        let sockets = skeleton_sockets(&p).unwrap();
+        assert_eq!((sockets[0].0.as_str(), sockets[0].1.as_str()), ("SM_hat", "Head"));
+        let xf = sockets[0].2;
+        // 20 cm along Unreal Y is -0.2 m along SA Y; yaw 90 turns Unreal X to Y, mirrored to SA -Y.
+        assert!((xf.t[0] - 0.1).abs() < 1e-6 && (xf.t[1] + 0.2).abs() < 1e-6, "{:?}", xf.t);
+        let x_axis = xf.dir([1., 0., 0.]);
+        assert!((x_axis[1] + 1.).abs() < 1e-6, "{x_axis:?}");
+        let json = package_json(&h, &x).unwrap();
+        assert_eq!(json["exports"][0]["properties"]["BoneName"], "Head");
+        assert_eq!(json["exports"][0]["properties"]["RelativeLocation"][1], 20.0);
     }
 
     #[test]

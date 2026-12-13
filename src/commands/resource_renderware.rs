@@ -7,8 +7,23 @@ pub fn format(name: &str) -> Option<Format> {
     Path::new(name).extension().and_then(|e| e.to_str()).and_then(Format::from_extension)
 }
 
+pub fn is_ide(name: &str) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("ide"))
+}
+
 pub fn info(name: &str, data: &[u8], json: bool) -> Result<String> {
     let format = format(name).context("unrecognized classic GTA file extension")?;
+    if format == Format::Col {
+        let entries = crate::sa_maps::col_entries(data)?;
+        if json {
+            return Ok(json::object! { schema: "rage-renderware-info/1", file: name, format: "col", entries: entries }.pretty(2) + "\n");
+        }
+        let mut out = format!("{name} — COL, {} entries\n", entries.len());
+        for e in &entries {
+            out.push_str(&format!("  {} (COL{}, model {}): min {} max {}\n", e["name"], e["version"], e["model_id"], e["min"], e["max"]));
+        }
+        return Ok(out);
+    }
     let doc = Document::parse(data, format)?;
     let chunks: Vec<_> = doc.chunks.iter().map(|c| json::object! {
         kind: c.kind, version: c.version, payload_bytes: c.payload.len()
@@ -62,7 +77,14 @@ pub fn info(name: &str, data: &[u8], json: bool) -> Result<String> {
 }
 
 pub fn dump(name: &str, data: &[u8]) -> Result<String> {
-    Document::parse(data, format(name).context("unknown classic GTA format")?)?.to_json()
+    if is_ide(name) {
+        return Ok(crate::sa_maps::ide_json(data)?.pretty(1));
+    }
+    let format = format(name).context("unknown classic GTA format")?;
+    if format == Format::Ipl {
+        return Ok(crate::sa_maps::ipl_json(data)?.pretty(1));
+    }
+    Document::parse(data, format)?.to_json()
 }
 
 pub fn build(text: &str, format: Format, output: &Path) -> Result<()> {

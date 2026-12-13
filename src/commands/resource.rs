@@ -42,6 +42,9 @@ pub enum ResourceCommand {
     Convert(super::resource_convert::ConvertArgs),
     /// Batch-export .ymt metadata from files, folders or RPF archives as XML/JSON
     Export(super::resource_export::ExportArgs),
+    /// Put one DFF's geometry onto another DFF's frames (e.g. a remade model onto the original's
+    /// frames, dummies and plugins), for every job of a JSON list
+    Merge(super::resource_merge::MergeArgs),
 }
 
 #[derive(clap::Args)]
@@ -345,6 +348,7 @@ pub fn run(args: &ResourceArgs, keys: Option<&GtaKeys>, exe: Option<&Path>, verb
         ResourceCommand::Recalc(recalc) => run_recalc(recalc, keys, exe),
         ResourceCommand::Convert(convert) => super::resource_convert::run(convert, keys),
         ResourceCommand::Export(export) => super::resource_export::run(export, keys),
+        ResourceCommand::Merge(merge) => super::resource_merge::run(merge),
     }
 }
 
@@ -913,7 +917,7 @@ impl Checks {
 
 fn run_dump(args: &DumpArgs, keys: Option<&GtaKeys>) -> Result<()> {
     let data = load_resource_bytes(&args.file, args.archive.as_deref(), keys)?;
-    if super::resource_renderware::format(&args.file).is_some() {
+    if super::resource_renderware::format(&args.file).is_some() || super::resource_renderware::is_ide(&args.file) {
         let text = super::resource_renderware::dump(&args.file, &data)? + "\n";
         match &args.output {
             Some(path) => {

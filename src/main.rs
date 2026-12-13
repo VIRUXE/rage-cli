@@ -17,6 +17,8 @@ mod peds;
 mod vehicles;
 mod pak;
 mod ue4;
+mod dff_merge;
+mod sa_maps;
 mod paths;
 mod plot_inputs;
 mod props;
