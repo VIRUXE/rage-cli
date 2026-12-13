@@ -170,6 +170,8 @@ enum Commands {
     Ide(commands::sa_data::IdeArgs),
     /// San Andreas placements (`inst`) of text and binary .ipl files, IMG archives or a game folder
     Ipl(commands::sa_data::IplArgs),
+    /// Make a San Andreas COL archive (COL3 mesh collision) from DFF geometry
+    Col(commands::sa_data::ColArgs),
 
     /// Check for a newer release, or update this binary in place
     Update(update_cmd::UpdateArgs),
@@ -246,7 +248,7 @@ fn main() -> Result<()> {
     // so a real command never waits on the network and the note prints last.
     let check = update::spawn_background_check(cli.no_update_check);
 
-    let keys = if matches!(cli.command, Commands::Update(_) | Commands::ExtractRdr2Keys { .. } | Commands::Pak(_) | Commands::Ide(_) | Commands::Ipl(_)) {
+    let keys = if matches!(cli.command, Commands::Update(_) | Commands::ExtractRdr2Keys { .. } | Commands::Pak(_) | Commands::Ide(_) | Commands::Ipl(_) | Commands::Col(_)) {
         None
     } else {
         load_keys(cli.exe.as_deref(), cli.keys.as_deref())?
@@ -286,6 +288,7 @@ fn dispatch(command: Commands, keys: Option<&GtaKeys>, exe: Option<&Path>, verbo
         Commands::Pak(args)                                  => commands::pak::run(&args),
         Commands::Ide(args)                                  => commands::sa_data::run_ide(&args),
         Commands::Ipl(args)                                  => commands::sa_data::run_ipl(&args),
+        Commands::Col(args)                                  => commands::sa_data::run_col(&args),
         Commands::Archive(args) => commands::archive_rebuild::run(&args, keys),
         Commands::Create { input, output, version, encryption, format } => {
             create::run(&input, &output, version, &encryption, &format, keys)

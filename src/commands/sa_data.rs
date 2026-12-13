@@ -238,3 +238,45 @@ pub fn run_ipl(args: &IplArgs) -> Result<()> {
     }
     Ok(())
 }
+
+#[derive(clap::Args)]
+pub struct ColArgs {
+    /// DFF files: each becomes one COL3 entry named after the file (at most 21 characters), its
+    /// geometries' triangles merged into one collision mesh in the model's space (frame transforms
+    /// are not applied)
+    #[arg(required = true)]
+    pub dffs: Vec<PathBuf>,
+    /// The COL archive to write
+    #[arg(short, long, value_name = "FILE")]
+    pub output: PathBuf,
+    /// Surface (material) ID of every face, as surfinfo.dat numbers them
+    #[arg(long, default_value_t = 0)]
+    pub surface: u8,
+    /// Uniform scale applied to the vertices (for a model always placed scaled: the game's collision
+    /// does not follow a drawn-only scale)
+    #[arg(long, default_value_t = 1.0)]
+    pub scale: f32,
+}
+
+/// `rage col`: a COL archive of mesh collision made from DFF geometry.
+pub fn run_col(args: &ColArgs) -> Result<()> {
+    use rage_formats::renderware::dff::Dff;
+    let mut out = Vec::new();
+    for path in &args.dffs {
+        let data = std::fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+        let dff = Dff::parse(&data).with_context(|| format!("{} is not a DFF", path.display()))?;
+        let (mut positions, mut faces) = (Vec::new(), Vec::new());
+        for g in &dff.geometries {
+            let Some(target) = g.morph_targets.first() else { continue };
+            let base = positions.len() as u32;
+            positions.extend(target.positions.iter().map(|p| [p.x * args.scale, p.y * args.scale, p.z * args.scale]));
+            faces.extend(g.effective_triangles().iter().map(|t| (t.indices.map(|i| base + i), args.surface)));
+        }
+        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("col");
+        out.extend(crate::sa_maps::col3_mesh(name, 0, &positions, &faces).with_context(|| path.display().to_string())?);
+        eprintln!("{name}: {} vertices, {} faces", positions.len(), faces.len());
+    }
+    std::fs::write(&args.output, &out).with_context(|| format!("writing {}", args.output.display()))?;
+    eprintln!("wrote {} entries to {}", args.dffs.len(), args.output.display());
+    Ok(())
+}
