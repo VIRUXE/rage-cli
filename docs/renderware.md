@@ -2,7 +2,8 @@
 
 Checkpoint scope: IMG handling, TXD inspection/editing/rebuilding/export and
 strict TXD-to-YTD conversion, plus DFF inspection/editing/rebuilding.
-DFF rendering/GLB/YDR, IPL/IDE, COL/YBN and scene conversion are follow-up work.
+DFF rendering/GLB/YDR, COL/YBN and scene conversion are follow-up work; `rage ide`
+and `rage ipl` read definitions and San Andreas placements.
 See the [remaining-work tracker](https://github.com/VIRUXE/rage-cli/issues/45)
 for release prerequisites and linked implementation issues.
 
@@ -46,6 +47,8 @@ rage textures build ./images/*.png --game sa --format rgba8 -o ./new.txd
 rage textures build ./replacement.png --from ./original.txd -o ./edited.txd
 rage textures build ./de/Gameface/Content/SanAndreas/Textures/gta3/Tilables/T_des_yelrock_BC.uasset --from ./original.txd -o ./edited.txd
 rage textures build --from ./edited.txd --remove unused -o ./smaller.txd
+rage textures build ./hd/*.dds --from ./original.txd --max-scale 2 --match-alpha -o ./hd.txd
+rage textures ./de/T_des_yelrock_BC.uasset --max-size 256 -o ./preview
 rage resource convert ./edited.txd --to gta5 -o ./converted
 ```
 

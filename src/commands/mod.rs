@@ -26,3 +26,4 @@ pub mod mcp;
 pub mod archive_rebuild;
 pub mod resource_renderware;
 pub mod pak;
+pub mod sa_data;

@@ -247,6 +247,8 @@ debug logging, `--no-update-check` to skip the daily release check.
 | `extract-keys --exe PATH -o DIR` | write the keys to disk for `--keys` |
 | `pak list <pak> [glob]... [-d]` | entries of an Unreal Engine 4 `.pak` (version 11, unencrypted index), such as the GTA Trilogy Definitive Edition's; `-d` adds stored and unpacked sizes and the compression |
 | `pak extract <pak> <glob>... -o DIR` | write matching `.pak` entries out with their paths; stored, Zlib and Oodle entries, each checked against its SHA-1. San Andreas DE's classic data files: `rage pak extract pakchunk0-WindowsNoEditor.pak '*/OriginalData/GTASA/data/*' -o de` |
+| `ide <file.ide\|game folder>... [--json]` | the model definitions (id, model, texture dictionary, the section's other fields) and `txdp` parents of GTA III/VC/SA `.ide` files, or of every IDE a game folder's `data/default.dat` and `data/gta.dat` load, read as the game reads them |
+| `ipl <file.ipl\|archive.img\|game folder>... [--json]` | San Andreas placements (`inst`: id, model, interior, position, rotation, LOD index) of text and binary (`bnry`) `.ipl` files, every `.ipl` in an IMG, or a game folder's loaded IPLs plus the binary ones in `models/gta3.img` |
 
 ### Resources and textures
 
@@ -266,9 +268,9 @@ debug logging, `--no-update-check` to skip the daily release check.
 | `ymap lodlights <ymap\|folder>... [-o DIR] [--name NAME] [--ytyp PATH]... [--models PATH]...` | the LOD lights of a resource's maps, as CodeWalker's project "LOD lights generator" writes them: every light of every placed model, hashed as the game hashes it, in `NAME_lodlights.ymap` and `NAME_distantlights.ymap` |
 | `manifest generate <folder> [-o FILE] [--format pso\|xml]` | a resource's `_manifest.ymf` worked out from its `.ymap` and `.ytyp` files, as CodeWalker's project "Generate manifest" writes it: each map's type-file dependencies, interior flags, each interior's own dependencies and collision entry |
 | `names harvest \| fetch \| info \| lookup <term>...` | the hash-to-name list: build it from the game (`--exe` required), download a public one (`--build N` says what it covers), see where it is and which game build it covers, or hash a name / name a hash |
-| `textures <archive> <file> [-o DIR] [--format png\|jpg\|webp] [--sheet] [--max-size PX] [--dds]` | export a dictionary's textures, or the textures baked into a drawable, as images (alias `ytd`); a loose `.ytd`/`.ydr`/`.ydd`/`.yft` needs no archive |
+| `textures <archive> <file> [-o DIR] [--format png\|jpg\|webp] [--sheet] [--max-size PX] [--dds]` | export a dictionary's textures, or the textures baked into a drawable, as images (alias `ytd`); a loose `.ytd`/`.ydr`/`.ydd`/`.yft`/`.txd`, or a cooked Unreal Engine 4 `Texture2D` `.uasset`, needs no archive |
 | `textures encode <image\|dir\|glob>... [-o FILE\|DIR] [--format bc1\|bc3\|bc4\|bc5\|bc7\|rgba8] [--mips auto\|N]` | PNG/TGA/JPG/WebP/BMP to DDS with a full mip chain: BC5 for `*_n` normal maps, BC3 with alpha, BC1 otherwise |
-| `textures build <dds\|image\|uasset\|dir\|glob>... -o FILE.ytd [--from FILE.ytd] [--format ...] [--mips ...]` | a texture dictionary from DDS files and cooked Unreal Engine 4 `Texture2D` assets (`.uasset` with its `.uexp`/`.ubulk`, e.g. from `pak extract`; both stored as they are, every mip) and images (encoded); `--from` adds to or replaces entries of an existing one |
+| `textures build <dds\|image\|uasset\|dir\|glob>... -o FILE.ytd [--from FILE.ytd] [--format ...] [--mips ...] [--max-size PX] [--max-scale N] [--match-alpha]` | a texture dictionary from DDS files and cooked Unreal Engine 4 `Texture2D` assets (`.uasset` with its `.uexp`/`.ubulk`, e.g. from `pak extract`; both stored as they are, every mip) and images (encoded); `--from` adds to or replaces entries of an existing one; `--max-size` caps every input's longest edge (top mips dropped, resized if it has none), `--max-scale` keeps a replacement within N times the entry it replaces, `--match-alpha` gives a replacement the old entry's transparency (opaque stays opaque, DXT3/DXT5 becoming DXT1 with the same colours; a cut-out lends its alpha to an input without one) |
 
 ### Rendering
 
