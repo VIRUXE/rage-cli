@@ -18,6 +18,7 @@ mod vehicles;
 mod pak;
 mod ue4;
 mod dff_merge;
+mod gltf;
 mod sa_maps;
 mod ue_texture;
 mod paths;
