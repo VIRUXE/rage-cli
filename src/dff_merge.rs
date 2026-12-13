@@ -590,8 +590,14 @@ fn model_bounds(d: &Dff) -> Option<([f64; 3], [f64; 3])> {
 
 /// Puts kept geometry plugins back into the built clump's geometry list.
 fn reinsert(bytes: Vec<u8>, kept: &HashMap<usize, Vec<Chunk>>) -> Result<Vec<u8>> {
-    // A base read from an IMG keeps its sector padding after the clump; it is not a chunk (dropped).
-    let end = bytes.get(4..8).map_or(bytes.len(), |b| (u32::from_le_bytes(b.try_into().unwrap()) as usize + 12).min(bytes.len()));
+    // A base read from an IMG keeps its sector padding after its chunks (a UV animation dictionary may come
+    // before the clump); the padding is not a chunk and is dropped.
+    let mut end = 0;
+    while end + 12 <= bytes.len() && !bytes[end..].iter().all(|b| *b == 0) {
+        let len = u32::from_le_bytes(bytes[end + 4..end + 8].try_into().unwrap()) as usize;
+        end = (end + 12 + len).min(bytes.len());
+    }
+    let end = if end == 0 { bytes.len() } else { end };
     if kept.values().all(Vec::is_empty) {
         return Ok(bytes[..end].to_vec());
     }
@@ -922,6 +928,17 @@ fn rebind(base: &mut Dff, ai: usize, src: &Dff, src_nodes: &[i32], parts: Vec<(u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padding_is_dropped_and_leading_chunks_kept() {
+        let chunks = [Chunk { kind: 0x2B, version: RW_VERSION, payload: vec![1, 2, 3, 4] }, Chunk { kind: 0x10, version: RW_VERSION, payload: vec![5; 8] }];
+        let mut bytes = write_chunks(&chunks).unwrap();
+        let len = bytes.len();
+        bytes.resize(2048, 0);
+        let out = reinsert(bytes, &HashMap::new()).unwrap();
+        assert_eq!(out.len(), len);
+        assert_eq!(parse_chunks(&out).unwrap(), chunks);
+    }
 
     fn quad(z: f64) -> Mesh {
         Mesh {
