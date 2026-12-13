@@ -2,8 +2,9 @@ use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rage_formats::{auto_format, encode_image, encode_texture, fit_max_size, image, parse_dds, parse_drawables,
-                   parse_ytd, serialize_ytd, to_rgba_image, DrawableKind, EncodeFormat, ImageFormat, YtdTexture};
+use rage_formats::{auto_format, encode_image, encode_texture, fit_max_size, image, level_size, parse_dds, parse_drawables,
+                   parse_ytd, serialize_ytd, stride_for, to_dds_layout, to_rgba_image, to_ytd_layout, DrawableKind,
+                   EncodeFormat, ImageFormat, TextureFormat, YtdTexture};
 use rage_render::{compose_sheet, SheetItem, SheetOptions};
 
 use crate::resources::{embedded_textures, extension_of, file_stem, load_drawables, load_texture_dictionary,
@@ -134,6 +135,20 @@ pub struct BuildArgs {
     /// Mip levels for images that need encoding: "auto" or a count
     #[arg(long, default_value = "auto")]
     pub mips: Mips,
+
+    /// Cap the longest edge of every input texture (pixels): mip levels above it are dropped, and one
+    /// still too big without levels to drop is resized
+    #[arg(long, value_name = "PX")]
+    pub max_size: Option<u32>,
+
+    /// An input that replaces an entry is kept at most N times that entry's longest edge, as --max-size does
+    #[arg(long, value_name = "N", requires = "from")]
+    pub max_scale: Option<u32>,
+
+    /// An input that replaces an entry takes on its transparency: stored opaque if the entry was opaque
+    /// (DXT3/DXT5 become DXT1), given the entry's alpha scaled to its size if the entry had alpha and the input has none
+    #[arg(long, requires = "from")]
+    pub match_alpha: bool,
 }
 
 /// A texture together with the name it should be exported under.
@@ -167,7 +182,8 @@ fn named_textures(textures: &[YtdTexture]) -> Vec<Named<'_>> {
 
 fn is_loose_resource(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    path.is_file() && (ext.eq_ignore_ascii_case("ytd") || DrawableKind::from_extension(ext).is_some())
+    path.is_file()
+        && (ext.eq_ignore_ascii_case("ytd") || ext.eq_ignore_ascii_case("uasset") || DrawableKind::from_extension(ext).is_some())
 }
 
 fn textures_from_loose(path: &Path) -> Result<Vec<YtdTexture>> {
@@ -175,6 +191,12 @@ fn textures_from_loose(path: &Path) -> Result<Vec<YtdTexture>> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     if ext.eq_ignore_ascii_case("ytd") {
         return parse_ytd(&data).with_context(|| format!("failed to parse YTD {}", path.display()));
+    }
+    if ext.eq_ignore_ascii_case("uasset") {
+        let mut tex = crate::ue_texture::read(path)?;
+        tex.name = stem_of(path);
+        tex.name_hash = rage_formats::rage_joaat(&tex.name.to_lowercase());
+        return Ok(vec![tex]);
     }
     let kind = DrawableKind::from_extension(ext).expect("checked by is_loose_resource");
     let entries = parse_drawables(&data, kind).with_context(|| format!("failed to parse {}", path.display()))?;
@@ -235,7 +257,7 @@ pub fn run(args: &TexturesArgs, keys: Option<&GtaKeys>) -> Result<()> {
             (textures_from_loose(archive_path)?, stem)
         }
         None => bail!(
-            "{} is not a loose .ytd/.ydr/.ydd/.yft; to read inside an archive give the file name too",
+            "{} is not a loose .ytd/.ydr/.ydd/.yft/.uasset; to read inside an archive give the file name too",
             archive_path.display()
         ),
         Some(file) => {
@@ -454,6 +476,99 @@ fn run_encode(args: &EncodeArgs) -> Result<()> {
     Ok(())
 }
 
+/// Alpha below this counts as transparency; it only keeps encoder rounding in opaque texels from counting.
+const TRANSPARENT_BELOW: u8 = 250;
+
+fn is_transparent(tex: &YtdTexture) -> Result<bool> {
+    Ok(to_rgba_image(tex)?.pixels().any(|p| p[3] < TRANSPARENT_BELOW))
+}
+
+/// The encoding closest to `format` that a `width` x `height` image can take.
+fn encoding_like(format: TextureFormat, width: u32, height: u32) -> EncodeFormat {
+    let blocks = width.is_multiple_of(4) && height.is_multiple_of(4);
+    match format {
+        TextureFormat::DXT1 if blocks => EncodeFormat::Bc1,
+        TextureFormat::DXT3 | TextureFormat::DXT5 if blocks => EncodeFormat::Bc3,
+        _ => EncodeFormat::Rgba8,
+    }
+}
+
+/// The mip count a block-compressed `width` x `height` texture can take with every level still made of whole
+/// 4x4 blocks (the full chain for power-of-two sizes); any count for other encodings.
+fn mip_levels(format: EncodeFormat, mut width: u32, mut height: u32) -> Option<u8> {
+    if matches!(format, EncodeFormat::Rgba8) {
+        return None;
+    }
+    let mut levels = 1;
+    while width.is_multiple_of(8) && height.is_multiple_of(8) {
+        width /= 2;
+        height /= 2;
+        levels += 1;
+    }
+    Some(levels)
+}
+
+/// Drops the top mip levels while the longest edge is above `edge`; a texture left at one level that is
+/// still too big is resized and encoded again.
+fn fit_edge(mut tex: YtdTexture, edge: u32) -> Result<YtdTexture> {
+    let edge = edge.max(1);
+    if tex.width.max(tex.height) as u32 <= edge {
+        return Ok(tex);
+    }
+    let mut chain = to_dds_layout(tex.format, tex.width, tex.height, tex.stride, tex.levels, &tex.pixel_data);
+    while tex.levels > 1 && tex.width.max(tex.height) as u32 > edge {
+        chain.drain(..level_size(tex.format, tex.width, tex.height).min(chain.len()));
+        tex.width = (tex.width / 2).max(1);
+        tex.height = (tex.height / 2).max(1);
+        tex.levels -= 1;
+    }
+    tex.stride = stride_for(tex.format, tex.width, tex.height);
+    tex.pixel_data = to_ytd_layout(tex.format, tex.width, tex.height, tex.stride, tex.levels, &chain);
+    if tex.width.max(tex.height) as u32 > edge {
+        let img = fit_max_size(to_rgba_image(&tex)?, edge);
+        let format = encoding_like(tex.format, img.width(), img.height());
+        tex = encode_texture(&tex.name, img.as_raw(), img.width(), img.height(), format, mip_levels(format, img.width(), img.height()))?;
+    }
+    Ok(tex)
+}
+
+/// DXT3/DXT5 as DXT1 with the same colours: their colour blocks always decode in four-colour mode, which
+/// DXT1 takes when the first end point is the larger.
+fn colour_blocks(mut tex: YtdTexture) -> YtdTexture {
+    let chain = to_dds_layout(tex.format, tex.width, tex.height, tex.stride, tex.levels, &tex.pixel_data);
+    let mut out = Vec::with_capacity(chain.len() / 2);
+    for block in chain.as_chunks::<16>().0 {
+        let mut c0 = u16::from_le_bytes([block[8], block[9]]);
+        let mut c1 = u16::from_le_bytes([block[10], block[11]]);
+        let mut indices = u32::from_le_bytes([block[12], block[13], block[14], block[15]]);
+        if c0 < c1 {
+            std::mem::swap(&mut c0, &mut c1);
+            indices ^= 0x5555_5555;
+        } else if c0 == c1 {
+            indices = 0;
+        }
+        out.extend_from_slice(&c0.to_le_bytes());
+        out.extend_from_slice(&c1.to_le_bytes());
+        out.extend_from_slice(&indices.to_le_bytes());
+    }
+    tex.format = TextureFormat::DXT1;
+    tex.stride = stride_for(tex.format, tex.width, tex.height);
+    tex.pixel_data = to_ytd_layout(tex.format, tex.width, tex.height, tex.stride, tex.levels, &out);
+    tex
+}
+
+/// `tex`'s colours with `from`'s alpha scaled to them, encoded again with a full mip chain.
+fn with_alpha_of(tex: &YtdTexture, from: &YtdTexture) -> Result<YtdTexture> {
+    let mut img = to_rgba_image(tex)?;
+    let source = to_rgba_image(from)?;
+    let alpha = image::imageops::resize(&source, img.width(), img.height(), image::imageops::FilterType::Triangle);
+    for (p, a) in img.pixels_mut().zip(alpha.pixels()) {
+        p[3] = a[3];
+    }
+    let format = encoding_like(TextureFormat::DXT5, img.width(), img.height());
+    encode_texture(&tex.name, img.as_raw(), img.width(), img.height(), format, mip_levels(format, img.width(), img.height()))
+}
+
 fn run_build(args: &BuildArgs) -> Result<()> {
     let mut exts: Vec<&str> = vec!["dds", "uasset"];
     exts.extend(IMAGE_EXTENSIONS);
@@ -518,6 +633,25 @@ fn run_build(args: &BuildArgs) -> Result<()> {
             bail!("{}: not a DDS or image file", path.display());
         };
         let key = tex.name.to_lowercase();
+        let old = entries.get(&key).cloned();
+        let mut tex = tex;
+        if let (Some(scale), Some(old)) = (args.max_scale, &old) {
+            tex = fit_edge(tex, scale.saturating_mul(old.width.max(old.height) as u32))?;
+        }
+        if let Some(edge) = args.max_size {
+            tex = fit_edge(tex, edge)?;
+        }
+        if let (true, Some(old)) = (args.match_alpha, &old) {
+            if !is_transparent(old)? {
+                if matches!(tex.format, TextureFormat::DXT3 | TextureFormat::DXT5) {
+                    tex = colour_blocks(tex);
+                }
+                opaque.insert(key.clone());
+            } else if opaque.contains(&key) || !is_transparent(&tex)? {
+                tex = with_alpha_of(&tex, old)?;
+                opaque.remove(&key);
+            }
+        }
         if let Some(txd)=&mut source_txd {
             if txd.native_textures.iter().any(|t|t.name.eq_ignore_ascii_case(&tex.name)){txd.replace(tex.clone())?;}else{txd.add(tex.clone())?;}
         }
