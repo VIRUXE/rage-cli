@@ -44,7 +44,7 @@ pub fn info(name: &str, data: &[u8], json: bool) -> Result<String> {
     if format==Format::Dff {
         let dff=rage_formats::renderware::dff::Dff::parse(data)?;
         value["frames"]=json::JsonValue::Array(dff.frames.iter().enumerate().map(|(i,f)|json::object!{
-            index:i,name:f.name.clone(),parent:f.parent,flags:f.flags,
+            index:i,name:f.name.clone(),parent:f.parent,flags:f.flags,transform:f.transform.0.to_vec(),
             hanim_id:f.hanim.as_ref().map(|h|h.id),hanim_nodes:f.hanim.as_ref().map_or(0,|h|h.nodes.len())
         }).collect());
         value["geometries"]=json::JsonValue::Array(dff.geometries.iter().enumerate().map(|(i,g)|json::object!{

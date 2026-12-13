@@ -766,7 +766,9 @@ impl Model {
                 plugins.push(chunk(0x11E, h.build()?));
             }
             if !f.name.is_empty() {
-                plugins.push(chunk(0x253F2FE, f.name.as_bytes().to_vec()));
+                // San Andreas copies frame names into 24-byte buffers: keep 23 bytes.
+                let name = &f.name.as_bytes()[..f.name.len().min(23)];
+                plugins.push(chunk(0x253F2FE, name.to_vec()));
             }
             extensions.push(chunk(3, write_chunks(&plugins)?));
         }

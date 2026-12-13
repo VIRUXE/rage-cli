@@ -642,7 +642,8 @@ pub fn merge(job: &Job) -> Result<(Vec<u8>, Report)> {
     let src_nodes = hanim_nodes(&src);
     for (data, frame, socket_from) in &job.attach {
         let a = Dff::parse(data).context("attachment DFF")?;
-        let by_name = |d: &Dff, n: &str| d.frames.iter().position(|x| x.name.eq_ignore_ascii_case(n));
+        // Names may have been cut to San Andreas' 23 characters.
+        let by_name = |d: &Dff, n: &str| d.frames.iter().position(|x| x.name.eq_ignore_ascii_case(n) || (n.len() > 23 && n.is_char_boundary(23) && x.name.eq_ignore_ascii_case(&n[..23])));
         let (f, at) = match by_name(&src, frame) {
             Some(f) => (f, world(&src, f)),
             None => {
