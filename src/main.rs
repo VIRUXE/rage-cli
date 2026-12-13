@@ -19,6 +19,7 @@ mod pak;
 mod ue4;
 mod dff_merge;
 mod sa_maps;
+mod ue_texture;
 mod paths;
 mod plot_inputs;
 mod props;
@@ -165,6 +166,10 @@ enum Commands {
     /// List and extract Unreal Engine 4 .pak archives (version 11), such as the
     /// GTA Trilogy Definitive Edition's
     Pak(commands::pak::PakArgs),
+    /// Item definitions of GTA III/VC/SA .ide files, or every IDE a game folder loads
+    Ide(commands::sa_data::IdeArgs),
+    /// San Andreas placements (`inst`) of text and binary .ipl files, IMG archives or a game folder
+    Ipl(commands::sa_data::IplArgs),
 
     /// Check for a newer release, or update this binary in place
     Update(update_cmd::UpdateArgs),
@@ -241,7 +246,7 @@ fn main() -> Result<()> {
     // so a real command never waits on the network and the note prints last.
     let check = update::spawn_background_check(cli.no_update_check);
 
-    let keys = if matches!(cli.command, Commands::Update(_) | Commands::ExtractRdr2Keys { .. } | Commands::Pak(_)) {
+    let keys = if matches!(cli.command, Commands::Update(_) | Commands::ExtractRdr2Keys { .. } | Commands::Pak(_) | Commands::Ide(_) | Commands::Ipl(_)) {
         None
     } else {
         load_keys(cli.exe.as_deref(), cli.keys.as_deref())?
@@ -279,6 +284,8 @@ fn dispatch(command: Commands, keys: Option<&GtaKeys>, exe: Option<&Path>, verbo
         Commands::Catalog(args)                              => catalog_cmd::run(&args, keys, exe),
         Commands::Mcp(args)                                  => mcp_cmd::run(&args, keys, exe),
         Commands::Pak(args)                                  => commands::pak::run(&args),
+        Commands::Ide(args)                                  => commands::sa_data::run_ide(&args),
+        Commands::Ipl(args)                                  => commands::sa_data::run_ipl(&args),
         Commands::Archive(args) => commands::archive_rebuild::run(&args, keys),
         Commands::Create { input, output, version, encryption, format } => {
             create::run(&input, &output, version, &encryption, &format, keys)
