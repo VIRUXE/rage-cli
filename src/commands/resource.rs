@@ -45,6 +45,8 @@ pub enum ResourceCommand {
     /// Put one DFF's geometry onto another DFF's frames (e.g. a remade model onto the original's
     /// frames, dummies and plugins), for every job of a JSON list
     Merge(super::resource_merge::MergeArgs),
+    /// Convert DFF models (loose or in an IMG archive) to binary glTF (.glb): Y-up, texture names as image URIs
+    Gltf(super::resource_gltf::GltfArgs),
 }
 
 #[derive(clap::Args)]
@@ -349,6 +351,7 @@ pub fn run(args: &ResourceArgs, keys: Option<&GtaKeys>, exe: Option<&Path>, verb
         ResourceCommand::Convert(convert) => super::resource_convert::run(convert, keys),
         ResourceCommand::Export(export) => super::resource_export::run(export, keys),
         ResourceCommand::Merge(merge) => super::resource_merge::run(merge),
+        ResourceCommand::Gltf(args) => super::resource_gltf::run(args),
     }
 }
 
