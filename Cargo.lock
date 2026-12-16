@@ -1951,7 +1951,7 @@ dependencies = [
 [[package]]
 name = "rage-render"
 version = "0.7.1"
-source = "git+https://github.com/VIRUXE/rage-render?tag=v0.7.1#309917e515d9b2607025140a4c96dffb468aa654"
+source = "git+https://github.com/VIRUXE/rage-render?rev=55aad869b42b30bbc3446969f6f30c37f98ac4fa#55aad869b42b30bbc3446969f6f30c37f98ac4fa"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
